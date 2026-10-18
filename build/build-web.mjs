@@ -250,12 +250,16 @@ body:has(> .web-back) header { padding-left: 52px; }
    iPadOS 26 guidance, toolbar content shares the top row with the
    traffic-light window controls and shifts right past them (the controls
    occupy the top-leading ~64px; safe-area reporting for them is unreliable,
-   so the clearance is a constant). The forced height/padding-top also
-   overrides the fullscreen status-bar inset rule — there is no status bar
-   inside a window. */
+   so the clearance is a constant). Vertically the controls are centred
+   ~32px below the window top (measured on device, iPadOS 26), so the 34px
+   row gets a 15px top gap: its centre lands at 31.5px, level with the dots,
+   and the controls' capsule (~22–43px) ends inside the bar instead of
+   overlapping the tab strip. The forced height/padding-top also overrides
+   the fullscreen status-bar inset rule — there is no status bar inside a
+   window. */
 :root.cap-native.cap-windowed .title-bar {
-  height: 38px;
-  padding-top: 4px;
+  height: 49px;
+  padding-top: 15px;
   padding-left: max(env(safe-area-inset-left), 72px);
   padding-right: 14px;  /* keep ⚙ off the rounded top-right corner */
 }
