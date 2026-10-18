@@ -1,4 +1,5 @@
 import UIKit
+import WebKit
 import Capacitor
 
 // In-app Capacitor plugin exposing whether the app currently runs as a
@@ -32,9 +33,59 @@ public class WindowStatePlugin: CAPPlugin, CAPBridgedPlugin {
 class AppViewController: CAPBridgeViewController {
     private let windowState = WindowStatePlugin()
     private var lastWindowed: Bool?
+    private var lastShortcutsReload = Date.distantPast
 
     override open func capacitorDidLoad() {
         bridge?.registerPluginInstance(windowState)
+
+        // iPad only (iPhones have no shortcuts bar): drop the iPadOS shortcuts
+        // bar's buttons — the A/B/I/U text-formatting cluster (rich-text tools
+        // that would inject markup into the plain math editor) and WebKit's
+        // ^/v previous/next-field arrows. With no buttons left the bar only
+        // appears for autocorrect suggestions (ABC mode), which stay on.
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            clearShortcutsBar(reloadIfChanged: false)
+            for name in [UIResponder.keyboardWillShowNotification, UIResponder.keyboardDidShowNotification] {
+                NotificationCenter.default.addObserver(self, selector: #selector(keyboardShown), name: name, object: nil)
+            }
+        }
+    }
+
+    // WebKit appends its arrow group to the web view's assistant item the first
+    // time an element gains focus, so clearing once at load isn't enough —
+    // re-clear whenever the keyboard (or, with a hardware keyboard, the bar
+    // itself) shows. Deferred past UIKit's own handling of the notification.
+    @objc private func keyboardShown() {
+        DispatchQueue.main.async { [weak self] in
+            self?.clearShortcutsBar(reloadIfChanged: true)
+        }
+    }
+
+    private func clearShortcutsBar(reloadIfChanged: Bool) {
+        guard let webView = webView else { return }
+        let item = webView.inputAssistantItem
+        guard !item.leadingBarButtonGroups.isEmpty || !item.trailingBarButtonGroups.isEmpty else { return }
+        item.leadingBarButtonGroups = []
+        item.trailingBarButtonGroups = []
+        // The bar may already be on screen with the old buttons: have the
+        // focused text view re-read it. Runs at most once per new set of
+        // groups — the next notification finds them empty and returns above
+        // (and the 1s throttle guards against anything refilling them on
+        // reload, which would otherwise loop).
+        let now = Date()
+        if reloadIfChanged, now.timeIntervalSince(lastShortcutsReload) > 1,
+           let responder = firstResponder(in: webView) {
+            lastShortcutsReload = now
+            responder.reloadInputViews()
+        }
+    }
+
+    private func firstResponder(in view: UIView) -> UIView? {
+        if view.isFirstResponder { return view }
+        for subview in view.subviews {
+            if let responder = firstResponder(in: subview) { return responder }
+        }
+        return nil
     }
 
     override func viewDidLayoutSubviews() {
