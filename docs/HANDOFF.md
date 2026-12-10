@@ -136,9 +136,13 @@ All bugs from the last on-device testing round are addressed.
 
 - **FLIP slide feel** — timing is `230ms`; real iOS keyboard timing can't be
   reproduced headlessly, so tune to taste on device.
-- **Return key** currently inserts a plain newline. Open question offered to the
-  user: should it continue a bullet/numbered list when inside one (like the
-  hardware Return)? Not yet wired.
+- **Word-style lists** (all builds): numbering, nesting and renumbering live in
+  `src/renderer/lists.ts`, shared by the editor (Enter / Tab / Shift+Tab in
+  `popup.ts`) and the highlighter's hanging indent. Levels alternate `1.` → `a.`
+  → `1.` → `a.`; Enter on an empty sub-item steps out a level and continues the
+  parent's numbers. The operator bar's return key now runs the same list logic
+  as the hardware Return. iPhone has no Tab key, so indenting there still needs
+  a hardware keyboard (an indent key on the bar is a possible follow-up).
 - Autocorrect suggestions surviving the per-keystroke DOM rebuild in ABC mode.
 
 ## Tests

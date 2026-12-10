@@ -4,6 +4,7 @@
 
 import { LineResult, EXCEL_FUNCTIONS, isExcelFunctionName, CURRENCY_SYMBOLS } from './evaluator';
 import type { Mode } from '../shared/types';
+import { parseListLine } from './lists';
 
 export type ActiveToken =
   | { type: 'var'; name: string }   // lowercased identifier
@@ -26,33 +27,24 @@ export interface HighlightContext {
 // Columns to hang-indent a wrapped line by: the width of its leading marker
 // ("- ", "1. ", "  2) ", "# ", "## ") so continuation rows line up under the
 // item / heading text, Word/Google-Docs style. Returns 0 when the line has no
-// such marker. The editor is monospace, so 1 column == 1ch. The list arm mirrors
-// parseListLine() in popup.ts and the header arm mirrors tokenizeLine()'s hMatch
-// — keep them in sync. Applied identically to every render layer (.ed-line,
-// .ov-line, find layer) so the caret never drifts from the colored text.
+// such marker. The editor is monospace, so 1 column == 1ch. The list arm uses
+// the shared parseListLine() (lists.ts) and the header arm mirrors
+// tokenizeLine()'s hMatch — keep that one in sync. Applied identically to every
+// render layer (.ed-line, .ov-line, find layer) so the caret never drifts from
+// the colored text.
 export function listIndentCols(line: string, bulletConcealed = false): number {
   // Markdown header: "# " … "###### " (must track tokenizeLine's hMatch).
   const h = /^(\s*)(#{1,6})(\s+)/.exec(line);
   if (h) return h[1].length + h[2].length + h[3].length;
-  const m = /^(\s*)(?:([-*+])|(\d+)([.)]))(\s*)(.*)$/.exec(line);
-  if (!m) return 0;
-  const [, indent, bullet, num, delim, spaceAfter, content] = m;
-  const hasContent = content.trim().length > 0;
-  if (spaceAfter.length === 0 && !(num && !hasContent)) return 0;
-  let cols = indent.length + (bullet ? bullet.length : num!.length + delim!.length) + spaceAfter.length;
-  // Task checkbox after a bullet ("- [ ] ..."): hang the wrap under the text AFTER
-  // the box, not under the box. The box renders at a fixed 3ch (== its raw "[ ]"
-  // width), so counting the raw characters keeps the indent aligned. Mirrors the
-  // task branch in parseListLine() (popup.ts).
-  if (bullet) {
-    const task = /^(\[[ xX]\])(\s*)/.exec(content);
-    if (task) {
-      cols += task[1].length + task[2].length;
-      // A concealed task line collapses its "- " bullet+gap away (caret off the
-      // line), so the wrap then hangs under the checkbox text — drop that width.
-      if (bulletConcealed) cols -= bullet.length + spaceAfter.length;
-    }
-  }
+  const mk = parseListLine(line);
+  if (!mk) return 0;
+  // markerLen already counts a task checkbox ("- [ ] ..."), so the wrap hangs
+  // under the text AFTER the box. The box renders at a fixed 3ch (== its raw
+  // "[ ]" width), so counting the raw characters keeps the indent aligned.
+  let cols = mk.markerLen;
+  // A concealed task line collapses its "- " bullet+gap away (caret off the
+  // line), so the wrap then hangs under the checkbox text — drop that width.
+  if (mk.task && bulletConcealed) cols -= mk.bullet!.length + mk.spaceAfter.length;
   return cols;
 }
 

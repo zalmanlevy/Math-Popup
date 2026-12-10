@@ -1,6 +1,7 @@
 import { evaluateNote, evaluateSelectedText, LineResult, EXCEL_FORMULA_TOOLTIP, X_RESERVED_TOOLTIP, UNQUOTED_STRING_TOOLTIP, RESERVED_NAME_TOOLTIP, DUPLICATE_VAR_TOOLTIP, isExcelFunctionName } from './evaluator';
 import { highlightNote, listIndentCols, taskMarkerEndCol, wrapInlineMarkers, parseInlineSpans, ActiveToken } from './highlighter';
 import { formatWithCommas, formatResult } from './formatter';
+import { parseListLine, nextMarker, relevelLine, renumberFrom, shiftLine } from './lists';
 import type { Mode, Page, Settings, Suffix, ThemePref } from '../shared/types';
 import { ZOOM_MIN, ZOOM_MAX, ZOOM_STEP } from '../shared/types';
 import type { ObsidianFileChange, ObsidianNotePayload } from '../main/preload';
@@ -2959,27 +2960,8 @@ function matchTrailingSuffix(text: string, pos: number): number {
 }
 
 // ---- Word-style list markers (text mode) ----
-// Recognise a leading list marker: a "-", "*" or "+" bullet, or a number with a
-// "." or ")" delimiter. A real list item needs a space after the marker ("- x",
-// "1. ", "1) x"); the one exception is a bare "1." / "1)" (number + delimiter,
-// nothing else), which starts a numbered list. This keeps "-word", "*bold*" and
-// decimals like "1.5" from being treated as lists.
-interface ListMarker {
-  indent: string; bullet?: string; num?: string; delim?: string;
-  spaceAfter: string; content: string; markerLen: number; task?: string; taskSpaceAfter?: string;
-}
-function parseListLine(line: string): ListMarker | null {
-  const m = /^(\s*)(?:([-*+])|(\d+)([.)]))(\s*)(.*)$/.exec(line);
-  if (!m) return null;
-  const [, indent, bullet, num, delim, spaceAfter, content] = m;
-  const hasContent = content.trim().length > 0;
-  if (spaceAfter.length === 0 && !(num && !hasContent)) return null;
-  const markerLen = indent.length + (bullet ? bullet.length : num!.length + delim!.length) + spaceAfter.length;
-  const taskMatch = bullet ? /^(\[[ xX]\])(\s*)(.*)$/.exec(content) : null;
-  return taskMatch
-    ? { indent, bullet, num, delim, spaceAfter, content: taskMatch[3], markerLen: markerLen + taskMatch[1].length + taskMatch[2].length, task: taskMatch[1], taskSpaceAfter: taskMatch[2] }
-    : { indent, bullet, num, delim, spaceAfter, content, markerLen };
-}
+// parseListLine / numbering live in lists.ts (shared with the highlighter's
+// hanging indent). See handleListContinuation / handleListIndent below.
 
 // "/math" or "/text" alone on a line: convert that line's mode and strip the
 // command word. Triggered by Space/Enter typed right after the word.
@@ -3066,9 +3048,50 @@ function handleModeToggleShortcut(): boolean {
   return true;
 }
 
-// Enter on a list item continues the list (numbers auto-increment, indentation
-// preserved); Enter on an empty item ("- " / "1. ") ends it by clearing the
-// marker. Returns true if it handled the keystroke (caller suppresses newline).
+// Map a text offset from `oldLines` to `newLines` after a list edit that kept
+// the line count and only rewrote leading indentation/markers, so every line
+// keeps its tail. A caret in the text stays on the same character; one inside
+// the rewritten marker keeps its distance from the marker's end.
+function mapListOffset(pos: number, oldLines: string[], newLines: string[]): number {
+  let oldStart = 0;
+  let newStart = 0;
+  for (let i = 0; i < oldLines.length; i++) {
+    const o = oldLines[i];
+    const n = newLines[i];
+    if (pos <= oldStart + o.length) {
+      const col = pos - oldStart;
+      if (o === n) return newStart + col;
+      let suf = 0;
+      const max = Math.min(o.length, n.length);
+      while (suf < max && o[o.length - 1 - suf] === n[n.length - 1 - suf]) suf++;
+      const oPre = o.length - suf;
+      const nPre = n.length - suf;
+      return newStart + (col >= oPre ? col - oPre + nPre : Math.max(0, Math.min(nPre, col + nPre - oPre)));
+    }
+    oldStart += o.length + 1;
+    newStart += n.length + 1;
+  }
+  return newStart > 0 ? newStart - 1 : 0;
+}
+
+// Commit a list edit: write `lines` back to the editor with the given selection.
+function commitListEdit(lines: string[], selStart: number, selEnd: number) {
+  editor.value = lines.join('\n');
+  editor.selectionStart = selStart;
+  editor.selectionEnd = selEnd;
+  previousText = editor.value;
+  scheduleSave();
+  render();
+  ensureCaretLineVisible();
+}
+
+// Enter on a list item, Word-style. Returns true if it handled the keystroke
+// (caller suppresses the newline):
+//  - on an item with text: start the next item at the same level (1. → 2.,
+//    a. → b., bullets/checkboxes repeat) and renumber the items after it;
+//  - on an empty sub-item: step it back out one level, picking the parent
+//    level's numbering back up (a. → 2.);
+//  - on an empty top-level item: end the list by clearing the marker.
 function handleListContinuation(): boolean {
   if (editor.selectionStart !== editor.selectionEnd) return false;   // selection: default Enter
   const text = editor.value;
@@ -3083,74 +3106,81 @@ function handleListContinuation(): boolean {
   if (caret < lineStart + mk.markerLen) return false;
 
   const hasContent = mk.content.trim().length > 0;
-  const isEmpty = !hasContent && mk.spaceAfter.length > 0;   // "- " / "1. " with no text
+  const isEmpty = !hasContent && mk.spaceAfter.length > 0;   // "- " / "1. " / "a. " with no text
+  let lineIdx = 0;
+  for (let i = 0; i < lineStart; i++) if (text.charCodeAt(i) === 10) lineIdx++;
 
   captureForUndo();
-  if (isEmpty) {
+  if (isEmpty && mk.indent.length === 0) {
     // Clear the empty marker; keep the (now blank) line, caret at its start.
     editor.value = text.slice(0, lineStart) + text.slice(lineEnd);
     editor.selectionStart = editor.selectionEnd = lineStart;
-  } else {
-    const nextMarker = mk.task
-      ? `${mk.bullet} [ ] `
-      : mk.bullet ? `${mk.bullet} ` : `${parseInt(mk.num!, 10) + 1}${mk.delim} `;
-    const insertion = `\n${mk.indent}${nextMarker}`;
-    editor.value = text.slice(0, caret) + insertion + text.slice(caret);
-    editor.selectionStart = editor.selectionEnd = caret + insertion.length;
+    previousText = editor.value;
+    scheduleSave();
+    render();
+    ensureCaretLineVisible();
+    return true;
   }
-  previousText = editor.value;
-  scheduleSave();
-  render();
-  ensureCaretLineVisible();
+
+  let lines: string[];
+  let caretPos: number;
+  if (isEmpty) {
+    lines = text.split('\n');
+    lines[lineIdx] = shiftLine(lines[lineIdx], true);
+    relevelLine(lines, lineIdx);
+    renumberFrom(lines, lineIdx);
+    caretPos = lineStart + lines[lineIdx].length;
+  } else {
+    const insertion = `\n${mk.indent}${nextMarker(mk)}`;
+    const inserted = text.slice(0, caret) + insertion + text.slice(caret);
+    const before = inserted.split('\n');
+    lines = [...before];
+    renumberFrom(lines, lineIdx + 1);
+    caretPos = mapListOffset(caret + insertion.length, before, lines);
+  }
+  commitListEdit(lines, caretPos, caretPos);
   return true;
 }
 
-// Tab / Shift+Tab on list line(s): indent / outdent by two spaces, like a word
-// processor. Operates on every list line the selection spans (or the caret's
-// line). Returns true if it handled the keystroke.
-const LIST_INDENT = '  ';
+// Tab / Shift+Tab on list line(s): indent / outdent one level, like a word
+// processor. A numbered item takes its new level's style (Tab: 2. → a.,
+// Shift+Tab: b. → 2.) and the list is renumbered after it. Operates on every
+// list line the selection spans (or the caret's line). Returns true if it
+// handled the keystroke.
 function handleListIndent(outdent: boolean): boolean {
   const text = editor.value;
   const selStart = editor.selectionStart;
   const selEnd = editor.selectionEnd;
-  const blockStart = text.lastIndexOf('\n', selStart - 1) + 1;
   // A selection ending exactly at a line start shouldn't pull in the next line.
   const endProbe = (selEnd > selStart && selEnd > 0 && text[selEnd - 1] === '\n') ? selEnd - 1 : selEnd;
-  let blockEnd = text.indexOf('\n', endProbe);
-  if (blockEnd === -1) blockEnd = text.length;
+  let firstLine = 0;
+  let lastLine = 0;
+  for (let i = 0; i < endProbe; i++) {
+    if (text.charCodeAt(i) !== 10) continue;
+    if (i < selStart) firstLine++;
+    lastLine++;
+  }
 
-  const original = text.slice(blockStart, blockEnd);
-  const lines = original.split('\n');
-  if (!lines.some(l => parseListLine(l))) return false;   // nothing list-like to indent
-
-  let firstShift = 0;   // change applied to the first line (for caret math)
-  const out = lines.map((l, i) => {
-    if (!parseListLine(l)) return l;
-    if (outdent) {
-      let r = 0;
-      if (l[0] === '\t') r = 1; else while (r < LIST_INDENT.length && l[r] === ' ') r++;
-      if (i === 0) firstShift = -r;
-      return l.slice(r);
-    }
-    if (i === 0) firstShift = LIST_INDENT.length;
-    return LIST_INDENT + l;
-  });
-  const newBlock = out.join('\n');
-  if (newBlock === original) return true;   // outdent past column 0 — swallow Tab, keep focus
+  const before = text.split('\n');
+  const lines = [...before];
+  const moved: number[] = [];
+  let anyList = false;
+  for (let i = firstLine; i <= lastLine; i++) {
+    if (!parseListLine(lines[i])) continue;
+    anyList = true;
+    const shifted = shiftLine(lines[i], outdent);
+    if (shifted === lines[i]) continue;
+    lines[i] = shifted;
+    relevelLine(lines, i);   // looks only upward, at lines already moved
+    moved.push(i);
+  }
+  if (!anyList) return false;            // nothing list-like to indent
+  if (moved.length === 0) return true;   // outdent past column 0 — swallow Tab, keep focus
+  for (const i of moved) renumberFrom(lines, i);
 
   commitTypingBurst();
   captureForUndo();
-  editor.value = text.slice(0, blockStart) + newBlock + text.slice(blockEnd);
-  if (selStart === selEnd) {
-    editor.selectionStart = editor.selectionEnd = Math.max(blockStart, selStart + firstShift);
-  } else {
-    editor.selectionStart = blockStart;
-    editor.selectionEnd = blockStart + newBlock.length;
-  }
-  previousText = editor.value;
-  scheduleSave();
-  render();
-  ensureCaretLineVisible();
+  commitListEdit(lines, mapListOffset(selStart, before, lines), mapListOffset(selEnd, before, lines));
   return true;
 }
 
@@ -3594,7 +3624,12 @@ function runKbAction(act: string) {
   if (act === 'bold') toggleInlineFormat('**');
   else if (act === 'underline') toggleInlineFormat('__');
   else if (act === 'link') insertLink();
-  else if (act === 'enter') insertSnippetAtCaret('\n');  // the bar's return key: next line
+  else if (act === 'enter') {
+    // The bar's return key: same as the physical Return — continues a list,
+    // or steps out of an empty sub-item (see handleListContinuation).
+    if (!menuState.open && currentMode() === 'text' && handleListContinuation()) return;
+    insertSnippetAtCaret('\n');
+  }
 }
 
 // iPad-only: a hardware keyboard is usually attached, so the on-screen operator

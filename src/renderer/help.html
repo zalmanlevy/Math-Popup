@@ -639,6 +639,11 @@ AVERAGE(L1:L3)    → 20</code></pre>
       <ul>
         <li><code># Heading</code>, <code>## Heading</code>, <code>### Heading</code> — header lines are not evaluated.</li>
         <li><code>- item</code> or <code>* item</code> — bulleted line. On a math line the content after the bullet is still evaluated. <kbd>Enter</kbd> continues the list, and <kbd>Tab</kbd> / <kbd>Shift</kbd>+<kbd>Tab</kbd> indent / outdent the item.</li>
+        <li><code>1. item</code> — numbered list that works like Word. <kbd>Enter</kbd> starts the next number. <kbd>Tab</kbd> makes the
+          item a sub-point and switches it to letters (<code>2.</code> → <code>a.</code>); deeper levels keep alternating
+          numbers and letters (<code>1.</code> → <code>a.</code> → <code>1.</code> → <code>a.</code> …). <kbd>Enter</kbd> on an empty sub-point,
+          or <kbd>Shift</kbd>+<kbd>Tab</kbd>, steps back out to the level above and picks its numbering back up. The items below are
+          renumbered for you. <kbd>Enter</kbd> on an empty top-level item ends the list.</li>
         <li><strong>Emphasis</strong> — <code>**bold**</code>, <code>*italic*</code>, and <code>__underline__</code>. Select text and press
           <kbd>Ctrl</kbd>+<kbd>B</kbd> / <kbd>Ctrl</kbd>+<kbd>I</kbd> / <kbd>Ctrl</kbd>+<kbd>U</kbd> to wrap or unwrap it.</li>
         <li><strong>Obsidian-style reveal</strong> — the markers (the <code>**</code>, <code>*</code>, <code>__</code>, and a link's brackets)
