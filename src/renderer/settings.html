@@ -40,10 +40,15 @@
         <input id="launch-at-startup" type="checkbox" />
         <span>Launch when Windows starts (opens hidden in the tray)</span>
       </label>
-      <label class="row toggle">
-        <input id="taskbar-icon" type="checkbox" />
-        <span>Show taskbar icon (lets you pin Math Popup and use it like a normal app)</span>
-      </label>
+      <div class="row" id="taskbar-icon-row">
+        <span>Taskbar icon</span>
+        <div id="taskbar-icon-picker" class="seg" role="radiogroup" aria-label="Taskbar icon">
+          <button type="button" class="seg-btn" data-taskbar="never" role="radio" aria-checked="true">Never</button>
+          <button type="button" class="seg-btn" data-taskbar="unpinned" role="radio" aria-checked="false">When unpinned</button>
+          <button type="button" class="seg-btn" data-taskbar="always" role="radio" aria-checked="false">Always</button>
+        </div>
+      </div>
+      <p class="hint" id="taskbar-icon-hint">Shows Math Popup in the taskbar like a normal app. <em>When unpinned</em> adds the icon only while the window isn't pinned on top, so it can't get lost behind other windows.</p>
       <label class="row toggle">
         <input id="advanced-mode" type="checkbox" />
         <span>Advanced Mode (enables Obsidian note linking and live Markdown sync)</span>

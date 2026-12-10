@@ -1,9 +1,9 @@
-import type { Settings, Suffix, ThemePref } from '../shared/types';
+import type { Settings, Suffix, TaskbarIconMode, ThemePref } from '../shared/types';
 import { DEFAULT_SETTINGS } from '../shared/types';
 import type { UpdateState } from '../main/preload';
 
 const launchAtStartupEl = document.getElementById('launch-at-startup') as HTMLInputElement;
-const taskbarIconEl = document.getElementById('taskbar-icon') as HTMLInputElement;
+const taskbarPicker = document.getElementById('taskbar-icon-picker') as HTMLDivElement;
 const advancedModeEl = document.getElementById('advanced-mode') as HTMLInputElement;
 const autoFormatEl = document.getElementById('auto-format') as HTMLInputElement;
 const expandSuffixesEl = document.getElementById('expand-suffixes') as HTMLInputElement;
@@ -51,9 +51,17 @@ function applyTheme(theme: ThemePref) {
   });
 }
 
+function applyTaskbarMode(mode: TaskbarIconMode) {
+  taskbarPicker.querySelectorAll<HTMLButtonElement>('.seg-btn').forEach(btn => {
+    const active = btn.dataset.taskbar === mode;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-checked', active ? 'true' : 'false');
+  });
+}
+
 function hydrate() {
   launchAtStartupEl.checked = settings.launchAtStartup;
-  taskbarIconEl.checked = settings.showTaskbarIcon;
+  applyTaskbarMode(settings.taskbarIcon ?? (settings.showTaskbarIcon ? 'always' : 'never'));
   advancedModeEl.checked = settings.advancedMode;
   autoFormatEl.checked = settings.autoFormatNumbers;
   expandSuffixesEl.checked = settings.expandSuffixesInEditor;
@@ -64,7 +72,13 @@ function hydrate() {
 
 function bind() {
   launchAtStartupEl.addEventListener('change', () => save({ launchAtStartup: launchAtStartupEl.checked }));
-  taskbarIconEl.addEventListener('change', () => save({ showTaskbarIcon: taskbarIconEl.checked }));
+  taskbarPicker.querySelectorAll<HTMLButtonElement>('.seg-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const mode = btn.dataset.taskbar as TaskbarIconMode;
+      applyTaskbarMode(mode);
+      save({ taskbarIcon: mode });
+    });
+  });
   advancedModeEl.addEventListener('change', () => save({ advancedMode: advancedModeEl.checked }));
   autoFormatEl.addEventListener('change', () => save({ autoFormatNumbers: autoFormatEl.checked }));
   expandSuffixesEl.addEventListener('change', () => save({ expandSuffixesInEditor: expandSuffixesEl.checked }));

@@ -271,7 +271,8 @@ body:has(> .web-back) header { padding-left: 52px; }
    taskbar pinning, Obsidian file sync, in-app updater — iOS updates ship via
    the App Store/TestFlight). Hidden in the native app only. */
 :root.cap-native label.row:has(#launch-at-startup),
-:root.cap-native label.row:has(#taskbar-icon),
+:root.cap-native #taskbar-icon-row,
+:root.cap-native #taskbar-icon-hint,
 :root.cap-native label.row:has(#advanced-mode),
 :root.cap-native #update-banner,
 :root.cap-native div.row:has(> #check-updates) { display: none; }

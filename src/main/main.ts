@@ -197,6 +197,52 @@ function broadcastSettingsChanged(settings: Settings) {
   }
 }
 
+// ---- Pin (always on top) and taskbar button ----
+// Windows: pin at the 'screen-saver' level, NOT Electron's default 'floating'.
+// 'floating' also re-slots the window just under the taskbar every time it gains
+// focus (Electron's NativeWindowViews::MoveBehindTaskBarIfNeeded). When the
+// taskbar isn't topmost at that moment — Windows drops it out of the topmost
+// band while a full-screen window is in front, and it's briefly missing while
+// Explorer restarts — the popup lands among normal windows and silently stops
+// being on top, while the pin button still reads "on". 'screen-saver' is plain
+// HWND_TOPMOST with no re-slot. (Electron 41+ fixed only the missing-taskbar case.)
+const PIN_LEVEL = process.platform === 'win32' ? 'screen-saver' : 'floating';
+
+function applyPin(win: BrowserWindow, on: boolean) {
+  if (on) win.setAlwaysOnTop(true, PIN_LEVEL);
+  else win.setAlwaysOnTop(false);
+}
+
+// One line per anomaly in userData/window.log (next to settings.json), so a lost
+// pin can be confirmed after the fact instead of guessed at.
+function logWindow(message: string) {
+  try {
+    appendFileSync(join(app.getPath('userData'), 'window.log'), `[${new Date().toISOString()}] ${message}\n`);
+  } catch { /* logging must never break the window */ }
+}
+
+// Safety net: if Windows dropped the popup out of the always-on-top band behind
+// Electron's back, put it back. isAlwaysOnTop() reads the window's real
+// WS_EX_TOPMOST style, not a cached flag, so this sees external changes.
+function ensurePinned(reason: string) {
+  if (!popupWindow || popupWindow.isDestroyed() || !popupWindow.isVisible()) return;
+  if (!loadSettings().alwaysOnTop || popupWindow.isAlwaysOnTop()) return;
+  logWindow(`pin was lost (noticed on ${reason}); re-pinned`);
+  applyPin(popupWindow, true);
+}
+
+function showsTaskbarIcon(s: Settings): boolean {
+  return s.taskbarIcon === 'always' || (s.taskbarIcon === 'unpinned' && !s.alwaysOnTop);
+}
+
+// Live-apply the taskbar button (no restart): on a setting change and on every
+// pin toggle, which matters for the 'unpinned' mode.
+function applyTaskbarIcon() {
+  if (popupWindow && !popupWindow.isDestroyed()) {
+    popupWindow.setSkipTaskbar(!showsTaskbarIcon(loadSettings()));
+  }
+}
+
 function createPopup() {
   if (popupWindow && !popupWindow.isDestroyed()) {
     showPopup();
@@ -225,8 +271,10 @@ function createPopup() {
     backgroundColor: currentBg(),
     show: false,
     resizable: true,
-    skipTaskbar: !settings.showTaskbarIcon,
-    alwaysOnTop: settings.alwaysOnTop,
+    skipTaskbar: !showsTaskbarIcon(settings),
+    // Pinned by applyPin() in showPopup(), before the first show: the
+    // constructor option would use the 'floating' level (see PIN_LEVEL).
+    alwaysOnTop: false,
     icon: ICON_PATH,
     webPreferences: {
       preload: PRELOAD_PATH,
@@ -262,6 +310,10 @@ function createPopup() {
 
   popupWindow.on('move', persistBounds);
   popupWindow.on('resize', persistBounds);
+
+  popupWindow.on('focus', () => ensurePinned('focus'));
+  popupWindow.on('blur', () => ensurePinned('blur'));
+  popupWindow.on('restore', () => ensurePinned('restore'));
 
   popupWindow.on('closed', () => {
     updateObsidianWatchers([]);
@@ -299,7 +351,7 @@ function placeOnVisibleScreen(win: BrowserWindow) {
 function showPopup() {
   if (!popupWindow || popupWindow.isDestroyed()) return;
   placeOnVisibleScreen(popupWindow);
-  popupWindow.setAlwaysOnTop(loadSettings().alwaysOnTop);
+  applyPin(popupWindow, loadSettings().alwaysOnTop);
   popupWindow.show();
   popupWindow.focus();
 }
@@ -450,11 +502,8 @@ function registerIPC() {
       applyThemeSource(updated.theme);
       broadcastTheme();
     }
-    if (Object.prototype.hasOwnProperty.call(partial, 'showTaskbarIcon')) {
-      // Live-apply so the taskbar button appears/disappears without a restart.
-      if (popupWindow && !popupWindow.isDestroyed()) {
-        popupWindow.setSkipTaskbar(!updated.showTaskbarIcon);
-      }
+    if (Object.prototype.hasOwnProperty.call(partial, 'taskbarIcon')) {
+      applyTaskbarIcon();
     }
     broadcastSettingsChanged(updated);
     return updated;
@@ -463,8 +512,9 @@ function registerIPC() {
     if (popupWindow && !popupWindow.isDestroyed()) popupWindow.hide();
   });
   ipcMain.handle('window:setAlwaysOnTop', (_e, on: boolean) => {
-    if (popupWindow && !popupWindow.isDestroyed()) popupWindow.setAlwaysOnTop(on);
     saveSettings({ alwaysOnTop: on });
+    if (popupWindow && !popupWindow.isDestroyed()) applyPin(popupWindow, on);
+    applyTaskbarIcon();   // 'unpinned' mode: icon appears on unpin, goes on pin
   });
   ipcMain.handle('settings:open', () => openSettings());
   ipcMain.handle('help:open', () => openHelp());

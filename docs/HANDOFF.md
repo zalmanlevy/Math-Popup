@@ -111,6 +111,19 @@ collapse, key `mp-kb-collapsed`).
   hide/show the bar, persisted. iPhone never gets it (the number pad has no
   operators, so the bar is essential there).
 
+**Windows pin (always on top).** Pin with `applyPin()` (`src/main/main.ts`),
+never a bare `setAlwaysOnTop(true)`: on Windows it uses the `'screen-saver'`
+level. Electron's default `'floating'` level re-slots the window under the
+taskbar on every focus, and when the taskbar isn't topmost (a full-screen app in
+front, Explorer restarting) the popup silently stops being on top while the pin
+button still reads on — the "pinned but behind other windows / disappears when
+I click elsewhere" bug fixed in 2.0.16. `ensurePinned()` re-checks the real
+state on focus/blur/restore, re-pins, and logs each catch to
+`userData/window.log`; entries there mean something is still dropping the pin.
+The taskbar button follows `taskbarIcon` (`never` / `unpinned` / `always`,
+migrated from the old `showTaskbarIcon` checkbox) via `applyTaskbarIcon()`,
+re-applied on every pin toggle.
+
 **Slash menu vs. division.** Typing `/` at line-start or after whitespace opens
 the command menu. On web+iOS (`IS_WEB_SHELL`) **space** confirms the highlighted
 command — but only once a query follows the `/` (`caret − triggerStart > 1`); a

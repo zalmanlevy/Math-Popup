@@ -1,7 +1,7 @@
 import { app } from 'electron';
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { DEFAULT_SETTINGS, Settings, Mode } from '../shared/types';
+import { DEFAULT_SETTINGS, Settings, Mode, TaskbarIconMode } from '../shared/types';
 
 let cache: Settings | null = null;
 let saveTimer: NodeJS.Timeout | null = null;
@@ -48,6 +48,12 @@ export function loadSettings(): Settings {
     try {
       const raw = JSON.parse(readFileSync(path, 'utf8'));
       cache = { ...DEFAULT_SETTINGS, ...raw };
+      // Settings files from before 2.0.16 only have the on/off showTaskbarIcon
+      // checkbox: carry that choice over (on → always, off → never).
+      const modes: TaskbarIconMode[] = ['never', 'unpinned', 'always'];
+      if (!modes.includes(raw.taskbarIcon)) {
+        cache!.taskbarIcon = raw.showTaskbarIcon ? 'always' : 'never';
+      }
       // Merge suffix arrays: prefer user value if present
       if (!Array.isArray(cache!.suffixes) || cache!.suffixes.length === 0) {
         cache!.suffixes = DEFAULT_SETTINGS.suffixes;

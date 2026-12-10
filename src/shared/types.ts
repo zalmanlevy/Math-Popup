@@ -30,10 +30,15 @@ export interface WindowBounds {
   height: number;
 }
 
+// Windows taskbar button for the popup: never (tray-only), only while the window
+// isn't pinned on top (so an unpinned window can't get lost behind others), or always.
+export type TaskbarIconMode = 'never' | 'unpinned' | 'always';
+
 export interface Settings {
   mode: Mode;                     // 'math' = full evaluator + gutters; 'text' = plain notepad
   launchAtStartup: boolean;       // start with Windows; opens hidden in the tray
-  showTaskbarIcon: boolean;       // show the window in the Windows taskbar (so it can be pinned); off = tray-only
+  showTaskbarIcon: boolean;       // legacy on/off (before 2.0.16) — migrated into taskbarIcon, no longer read
+  taskbarIcon: TaskbarIconMode;   // when the window shows in the Windows taskbar (see TaskbarIconMode)
   advancedMode: boolean;          // enables optional power-user integrations such as Obsidian note linking
   tabBarOpen: boolean;            // whether the tab bar is expanded (remembered across launches)
   suffixes: Suffix[];
@@ -61,6 +66,7 @@ export const DEFAULT_SETTINGS: Settings = {
   mode: 'math',
   launchAtStartup: true,
   showTaskbarIcon: false,
+  taskbarIcon: 'never',
   advancedMode: false,
   tabBarOpen: false,
   suffixes: [
