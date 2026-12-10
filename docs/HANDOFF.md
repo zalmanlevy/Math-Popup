@@ -141,8 +141,10 @@ All bugs from the last on-device testing round are addressed.
   `popup.ts`) and the highlighter's hanging indent. Levels alternate `1.` → `a.`
   → `1.` → `a.`; Enter on an empty sub-item steps out a level and continues the
   parent's numbers. The operator bar's return key now runs the same list logic
-  as the hardware Return. iPhone has no Tab key, so indenting there still needs
-  a hardware keyboard (an indent key on the bar is a possible follow-up).
+  as the hardware Return. iPhone has no Tab key, so the ABC bar has an indent
+  key (drawn ⇥, `kb-indent`, 12th slot of the narrow 6×2 grid) that runs the
+  same list indent; on a non-list line it shifts the line right one level.
+  There is no on-screen outdent yet — Enter on an empty sub-item steps out.
 - Autocorrect suggestions surviving the per-keystroke DOM rebuild in ABC mode.
 
 ## Tests

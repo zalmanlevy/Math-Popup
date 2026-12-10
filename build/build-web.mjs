@@ -351,6 +351,9 @@ body:has(> .web-back) header { padding-left: 52px; }
   border: 2px solid currentColor;
   border-radius: 3px;
 }
+/* Indent key: an SVG arrow-to-bar (the ⇥ glyph renders thin). */
+.kb-key.kb-indent { display: inline-flex; align-items: center; justify-content: center; }
+.kb-key.kb-indent .kb-indent-ico { display: block; }
 /* Invisible 1px input that briefly holds focus during a 123/ABC switch so the
    iOS keyboard morphs in place instead of dismissing and re-presenting.
    opacity:0 (not display:none / visibility:hidden) — iOS refuses to focus

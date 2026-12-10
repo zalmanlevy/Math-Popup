@@ -3145,9 +3145,10 @@ function handleListContinuation(): boolean {
 // Tab / Shift+Tab on list line(s): indent / outdent one level, like a word
 // processor. A numbered item takes its new level's style (Tab: 2. → a.,
 // Shift+Tab: b. → 2.) and the list is renumbered after it. Operates on every
-// list line the selection spans (or the caret's line). Returns true if it
-// handled the keystroke.
-function handleListIndent(outdent: boolean): boolean {
+// list line the selection spans (or the caret's line). With plainLinesToo (the
+// iOS bar's indent key) non-list lines are indented as well, so the key always
+// does something. Returns true if it handled the keystroke.
+function handleListIndent(outdent: boolean, plainLinesToo = false): boolean {
   const text = editor.value;
   const selStart = editor.selectionStart;
   const selEnd = editor.selectionEnd;
@@ -3164,17 +3165,18 @@ function handleListIndent(outdent: boolean): boolean {
   const before = text.split('\n');
   const lines = [...before];
   const moved: number[] = [];
-  let anyList = false;
+  let anyLine = false;
   for (let i = firstLine; i <= lastLine; i++) {
-    if (!parseListLine(lines[i])) continue;
-    anyList = true;
+    const isList = !!parseListLine(lines[i]);
+    if (!isList && !plainLinesToo) continue;
+    anyLine = true;
     const shifted = shiftLine(lines[i], outdent);
     if (shifted === lines[i]) continue;
     lines[i] = shifted;
-    relevelLine(lines, i);   // looks only upward, at lines already moved
+    if (isList) relevelLine(lines, i);   // looks only upward, at lines already moved
     moved.push(i);
   }
-  if (!anyList) return false;            // nothing list-like to indent
+  if (!anyLine) return false;            // nothing list-like to indent
   if (moved.length === 0) return true;   // outdent past column 0 — swallow Tab, keep focus
   for (const i of moved) renumberFrom(lines, i);
 
@@ -3598,12 +3600,21 @@ const KB_MATH_KEYS: Array<[label: string, insert: string]> = [
 // ABC-mode keys. Italic was dropped (rarely used) for an "=" so equations are
 // one tap away while writing. The checkbox draws a bold box (cls kb-ck) — the
 // ☐ glyph renders too thin.
+// The indent key (drawn ⇥, cls kb-indent) is the on-screen Tab: iPhone's
+// keyboard has none, and it's how a list item becomes a sub-point (2. → a.).
+// It fills the 12th slot of the narrow two-rows-of-six grid.
 const KB_TEXT_KEYS: Array<[label: string, insOrAct: string, isAction?: boolean, cls?: string]> = [
   ['#', '# '], ['•', '- '], ['1.', '1. '], ['☐', '- [ ] ', false, 'kb-ck'],
+  ['⇥', 'indent', true, 'kb-indent'],
   ['B', 'bold', true, 'kb-b'], ['=', '='],
   ['U', 'underline', true, 'kb-u'], ['🔗', 'link', true],
   ['(', '('], [')', ')'], ['/', '/'],
 ];
+
+const KB_INDENT_ICON =
+  '<svg class="kb-indent-ico" viewBox="0 0 18 14" width="18" height="14" fill="none" stroke="currentColor" ' +
+  'stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+  '<path d="M2 7 H12 M8.5 3.5 L12 7 L8.5 10.5 M16 2.5 V11.5"/></svg>';
 
 function renderKbKeys() {
   const keysEl = kbBar?.querySelector<HTMLElement>('.kb-keys');
@@ -3612,9 +3623,14 @@ function renderKbKeys() {
     ? KB_MATH_KEYS.map(([label, ins]) =>
         `<button type="button" class="kb-key" data-ins="${escapeAttr(ins)}">${escapeHtml(label)}</button>`).join('')
     : KB_TEXT_KEYS.map(([label, val, isAction, cls]) => {
-        // The checkbox is a CSS-drawn box (crisper/bolder than the ☐ glyph).
-        const inner = cls === 'kb-ck' ? '<span class="kb-box"></span>' : escapeHtml(label);
-        const aria = cls === 'kb-ck' ? ' aria-label="Checkbox"' : '';
+        // The checkbox is a CSS-drawn box (crisper/bolder than the ☐ glyph); the
+        // indent key is an SVG arrow-to-bar for the same reason (⇥ renders thin).
+        const inner = cls === 'kb-ck' ? '<span class="kb-box"></span>'
+          : cls === 'kb-indent' ? KB_INDENT_ICON
+          : escapeHtml(label);
+        const aria = cls === 'kb-ck' ? ' aria-label="Checkbox"'
+          : cls === 'kb-indent' ? ' aria-label="Indent"'
+          : '';
         return `<button type="button" class="kb-key${cls ? ' ' + cls : ''}" data-${isAction ? 'act' : 'ins'}="${escapeAttr(val)}"${aria}>${inner}</button>`;
       }).join('');
 }
@@ -3624,6 +3640,12 @@ function runKbAction(act: string) {
   if (act === 'bold') toggleInlineFormat('**');
   else if (act === 'underline') toggleInlineFormat('__');
   else if (act === 'link') insertLink();
+  else if (act === 'indent') {
+    // On-screen Tab: a list item becomes a sub-point (2. → a.); any other line
+    // just shifts right one level.
+    if (menuState.open) hideMenu();
+    handleListIndent(false, true);
+  }
   else if (act === 'enter') {
     // The bar's return key: same as the physical Return — continues a list,
     // or steps out of an empty sub-item (see handleListContinuation).
