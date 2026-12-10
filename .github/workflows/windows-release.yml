@@ -1,0 +1,137 @@
+# Builds the Windows installer on a GitHub-hosted Windows machine and attaches
+# it to a DRAFT GitHub Release. No Windows PC needed.
+#
+# Trigger manually: Actions tab → "Windows Release" → Run workflow (ref: main).
+# workflow_dispatch only works once this file exists on the default branch.
+#
+#   version  New version, e.g. 2.0.15. When filled in, the run bumps
+#            package.json / package-lock.json, commits "Release v<version>"
+#            to main, then builds. Leave blank to build the version already in
+#            package.json. Either way it must be higher than the latest
+#            published release, or the run stops before changing anything.
+#   dry_run  Build only: the installer is attached to the run as a download,
+#            and no commit or release is made. Use it to test the build.
+#
+# After a real run: Releases → open the draft "v<version>" → write the notes →
+# Publish. Installed copies (electron-updater, GitHub provider) see the new
+# version, download it, and show the update dot on the settings cog.
+# Always publish the exe and latest.yml from the SAME run: latest.yml carries
+# the installer's checksum and the updater rejects a mismatched pair.
+#
+# The installer is unsigned, as before (CSC_IDENTITY_AUTO_DISCOVERY=false keeps
+# electron-builder from hunting for a certificate on the runner).
+name: Windows Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'New version, e.g. 2.0.15 (blank = use package.json as-is)'
+        required: false
+        default: ''
+      dry_run:
+        description: 'Dry run: build only, no commit and no release'
+        type: boolean
+        required: false
+        default: false
+
+concurrency:
+  group: windows-release
+  cancel-in-progress: false
+
+jobs:
+  build-release:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write   # commit the version bump; create the draft release
+    defaults:
+      run:
+        shell: bash
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      INPUT_VERSION: ${{ inputs.version }}
+      DRY_RUN: ${{ inputs.dry_run }}
+    steps:
+      # Keep LF line endings so a version-bump commit doesn't rewrite files.
+      - name: Disable CRLF conversion
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        # electron-builder downloads its own Electron zip for packaging, so the
+        # electron package's postinstall binary isn't needed.
+        run: npm ci
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+
+      # Runs before anything is committed: a bad or already-released version
+      # stops the run with nothing changed.
+      - name: Check version
+        id: ver
+        run: |
+          set -euo pipefail
+          CURRENT=$(node -p "require('./package.json').version")
+          # A dry run never bumps, so it builds (and names its download) as CURRENT.
+          if [ "$DRY_RUN" = "true" ]; then VERSION="$CURRENT"; else VERSION="${INPUT_VERSION:-$CURRENT}"; fi
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Version must look like 2.0.15 (got '$VERSION')."
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          if [ "$VERSION" != "$CURRENT" ]; then echo "bump=true" >> "$GITHUB_OUTPUT"; fi
+          echo "Building v$VERSION (package.json has $CURRENT)"
+          if [ "$DRY_RUN" = "true" ]; then exit 0; fi
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::Releases only build from main (this run is on $GITHUB_REF). Use dry run to test a branch."
+            exit 1
+          fi
+          # electron-updater only installs a HIGHER version than the one running.
+          LATEST=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2>/dev/null || true)
+          [[ "$LATEST" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+$ ]] || LATEST=v0.0.0
+          if ! node -e '
+            const [a, b] = process.argv.slice(1).map(v => v.replace(/^v/, "").split(".").map(Number));
+            for (let i = 0; i < 3; i++) { if (a[i] !== b[i]) process.exit(a[i] > b[i] ? 0 : 1); }
+            process.exit(1);
+          ' "$VERSION" "$LATEST"; then
+            echo "::error::v$VERSION is not newer than the latest published release ($LATEST). Run again with a higher version, e.g. the next patch number."
+            exit 1
+          fi
+          echo "OK: v$VERSION > $LATEST"
+
+      - name: Bump version
+        if: steps.ver.outputs.bump == 'true' && !inputs.dry_run
+        run: |
+          set -euo pipefail
+          npm version "$INPUT_VERSION" --no-git-tag-version
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "Release v$INPUT_VERSION"
+          git push origin HEAD:main
+
+      - name: Build app
+        run: npm run build
+
+      - name: Build installer and upload to a draft release
+        run: |
+          set -euo pipefail
+          if [ "$DRY_RUN" = "true" ]; then PUBLISH=never; else PUBLISH=always; fi
+          npx electron-builder --win nsis --x64 --publish "$PUBLISH"
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+
+      - name: Attach installer to this run
+        uses: actions/upload-artifact@v4
+        with:
+          name: Math-Popup-Setup-v${{ steps.ver.outputs.version }}
+          path: |
+            release/Math-Popup-Setup.exe
+            release/latest.yml
+          if-no-files-found: error
+          retention-days: 14

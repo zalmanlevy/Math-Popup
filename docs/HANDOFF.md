@@ -12,7 +12,7 @@ web UI wrapped in different shells:
 
 | Target | Shell | Build | Distribution |
 | --- | --- | --- | --- |
-| **Windows** | Electron (`src/main`, `dist/`) | `npm run build` → `npm run dist` (electron-builder) | GitHub Release + electron-updater auto-update (manual) |
+| **Windows** | Electron (`src/main`, `dist/`) | `npm run build` → electron-builder (NSIS) | GitHub Actions → draft GitHub Release → electron-updater auto-update |
 | **Web / PWA** | none (static site) | `npm run build:web` → `web-dist/` | Vercel (`vercel.json`) |
 | **iOS (iPhone/iPad)** | Capacitor 8 (`ios/`, `capacitor.config.ts`) | `web-dist/` synced via `cap sync ios` | TestFlight via GitHub Actions — **no Mac needed** |
 
@@ -50,10 +50,18 @@ bug — are already desktop-safe by construction; see below.)
   run_attempt`. Runbook + one-time Apple setup: **docs/IOS_RELEASE.md**.
   - The working branch and `main` are kept in sync (fast-forward); CI dispatches
     on `main`.
-- **Windows:** manual and currently **deferred**. `npm run dist` →
-  electron-builder → publish a GitHub Release → electron-updater rolls it out.
-  No CI builds Windows. Shared bug fixes already on `main` ride along the next
-  manual Windows release automatically — nothing to backport.
+- **Windows:** Actions → **Windows Release** (`workflow_dispatch`, ref `main`,
+  `.github/workflows/windows-release.yml`) — no Windows PC needed. Type the new
+  version (e.g. `2.0.15`): the run checks it's higher than the latest published
+  release, commits `Release v<version>` to `main`, builds the NSIS installer on
+  a Windows runner and uploads `Math-Popup-Setup.exe` + `latest.yml` to a
+  **draft** release `v<version>`. Then write the notes on the draft and
+  **Publish** — installed copies pick it up via electron-updater. *Dry run*
+  builds only (installer attached to the run, no commit/release). Unsigned, as
+  before. Shared fixes on `main` ride along the next release automatically.
+  The bump also sets the iOS marketing version (TestFlight reads
+  `package.json`). The old local path still works: `npm run dist:installer`
+  on Windows, then upload both files from `release\` to a release by hand.
 - **Always green before shipping:** `npx tsc --noEmit`, `npm run build:web`,
   `npm run build`.
 
